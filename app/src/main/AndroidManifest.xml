@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <application
+        android:name=".App"
+        android:label="@string/AppName"
+        android:icon="@drawable/ic_launcher"
+        android:theme="@style/AppTheme"
+        android:largeHeap="true"
+        android:supportsRtl="true">
+        <activity android:name=".ui.SplashActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ui.MainActivity" />
+        <activity android:name=".ui.AppInfoActivity" android:label="@string/app_info" />
+        <activity android:name=".ui.AppBackupRestoreActivity" />
+        <activity android:name=".ui.AppSelectActivity" />
+        <activity android:name=".ui.RunCmdActivity" android:label="@string/run" />
+        <activity android:name=".ui.SettingsActivity" android:label="@string/settings" />
+        <activity android:name=".ui.LogsActivity" android:label="错误日志" />
+        <activity android:name=".ui.AboutActivity" android:label="@string/about" />
+        <activity android:name=".ui.TutorialActivity" android:label="新手教程" />
+        <activity android:name=".ui.FolderPickerActivity" android:label="请选择文件夹" />
+        <activity android:name=".ui.SupportActivity" android:label="谢谢支持" />
+    </application>
+</manifest>

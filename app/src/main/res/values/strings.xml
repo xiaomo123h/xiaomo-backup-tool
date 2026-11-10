@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="AppName">小莫备份工具</string>
+    <string name="loading">加载中，请稍等~</string>
+    <string name="no_root_permission">没有root权限？！！</string>
+    <string name="backup">备份</string>
+    <string name="restore">恢复</string>
+    <string name="search_hint">搜索应用名、包名</string>
+    <string name="ok">确定</string>
+    <string name="cancel">取消</string>
+    <string name="settings">设置</string>
+    <string name="about">关于</string>
+    <string name="run">运行</string>
+    <string name="delete">删除</string>
+    <string name="app_info">应用信息</string>
+    <string name="finish">完成</string>
+    <string name="failed">失败</string>
+    <string name="success">成功</string>
+    <string name="app_description">"备份应用数据需要Root权限\n请确保您使用的 萌新小莫 没被恶意修改\n否则可能会对您的设备财产安全造成威胁\n\n是否继续使用？\n**确定立即请求Root权限**"</string>
+    <string name="about_app">"↓ 简单的应用介绍。主要功能是备份 ↓ \n- 永久免费、0广告、不限速😋 \n- 快速、压缩率高。还有其他格式 \n- 支持备份应用apk、数据。 \n- 支持备份其他用户的应用(多开) \n- 支持备份到SD卡、OTG(U盘) \n* 应用兼容：最低安卓8以及最新的所有安卓版本"</string>
+    <string name="sponsor">赞助开发</string>
+    <string name="change_log">更新日志</string>
+</resources>
