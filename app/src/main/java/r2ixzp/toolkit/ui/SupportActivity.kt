@@ -1,12 +1,20 @@
 package r2ixzp.toolkit.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
+import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import r2ixzp.toolkit.R
@@ -44,6 +52,7 @@ class SupportActivity : AppCompatActivity() {
             textSize = 15f
             setTextColor(0xFFF3E3DA.toInt())
         }, lp(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, 6))
+        banner.addView(authorRow(dp), lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 16))
         root.addView(banner, lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         // 微信卡片
@@ -71,6 +80,57 @@ class SupportActivity : AppCompatActivity() {
             setLineSpacing(pad(4).toFloat(), 1f)
         })
         root.addView(note, lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, 16))
+    }
+
+    /** 作者信息：头像 + 名字 + 开源地址（点击打开仓库，长按复制地址） */
+    private fun authorRow(dp: Float): LinearLayout {
+        fun pad(v: Int) = (v * dp).toInt()
+        val repo = "https://github.com/xiaomo123h/xiaomo-backup-tool"
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val avatar = ImageView(this).apply {
+            setImageResource(R.drawable.ic_launcher)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = ContextCompat.getDrawable(this@SupportActivity, R.drawable.bg_support_avatar)
+            clipToOutline = true
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+        }
+        row.addView(avatar, LinearLayout.LayoutParams(pad(48), pad(48)))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(TextView(this).apply {
+            text = "小莫"
+            textSize = 17f
+            setTextColor(0xFFFFFFFF.toInt())
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        col.addView(TextView(this).apply {
+            text = "开源地址：github.com/xiaomo123h/xiaomo-backup-tool"
+            textSize = 12.5f
+            setTextColor(0xFFF3E3DA.toInt())
+            paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            isClickable = true
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(repo)))
+                } catch (t: Throwable) {
+                    Toast.makeText(this@SupportActivity, repo, Toast.LENGTH_LONG).show()
+                }
+            }
+            setOnLongClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("开源地址", repo))
+                Toast.makeText(this@SupportActivity, "开源地址已复制", Toast.LENGTH_SHORT).show()
+                true
+            }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = pad(3) })
+        row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            leftMargin = pad(12)
+        })
+        return row
     }
 
     private fun card(title: String, imgRes: Int, tip: String, params: LinearLayout.LayoutParams, dp: Float, chip: String? = "作者 小莫"): LinearLayout {
