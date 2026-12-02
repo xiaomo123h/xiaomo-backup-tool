@@ -9,7 +9,11 @@ import java.util.zip.ZipFile
 object Env {
     const val BIN_DIR = "/data/local/tmp/mxtoolkit"
     const val RC = "$BIN_DIR/rc.sh"
-    private const val ENV_VERSION = "4"
+    private const val ENV_VERSION = "11"
+
+    /** 环境是否就绪：进程内只读一次 .ver，避免每次进页面都开一次 root shell */
+    @Volatile
+    private var readyCache: Boolean? = null
 
     private fun abi(): String {
         val abis = Build.SUPPORTED_ABIS
@@ -23,12 +27,16 @@ object Env {
 
     fun isReady(): Boolean {
         if (!Root.isRoot) return false
+        readyCache?.let { return it }
         val v = Root.suString("cat $BIN_DIR/.ver 2>/dev/null").trim()
-        return v == ENV_VERSION
+        val ok = v == ENV_VERSION
+        readyCache = ok
+        return ok
     }
 
     /** 解压二进制到应用目录，再用 root 部署到 /data/local/tmp */
     fun install(ctx: Context): Boolean {
+        readyCache = null
         try {
             val dir = File(ctx.filesDir, "bin").apply { mkdirs() }
             val zipName = "${abi()}.zip"
@@ -61,6 +69,7 @@ object Env {
             val ok = test.contains("Zstandard", ignoreCase = true)
             if (!ok) Logger.log("Env.install", "selftest failed: $test")
             if (ok) Root.su("echo $ENV_VERSION > $BIN_DIR/.ver")
+            readyCache = ok
             return ok
         } catch (e: Throwable) {
             Logger.log("Env.install", e)

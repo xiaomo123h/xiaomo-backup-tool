@@ -6,14 +6,14 @@
     android:background="?attr/selectableItemBackground"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingHorizontal="14dp"
-    android:paddingVertical="7dp">
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="2dp">
 
     <ImageView
         android:id="@+id/icon"
-        android:layout_width="46dp"
-        android:layout_height="46dp"
-        android:layout_marginEnd="14dp" />
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginEnd="10dp" />
 
     <LinearLayout
         android:layout_width="0dp"
@@ -21,13 +21,36 @@
         android:layout_weight="1"
         android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/name"
-            style="@style/PrimaryText"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:singleLine="true" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/name"
+                style="@style/PrimaryText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tagSsaid"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_ssaid_tag"
+                android:paddingHorizontal="4dp"
+                android:paddingVertical="1dp"
+                android:text="安卓ID（SSAID）"
+                android:textColor="#C62828"
+                android:textSize="9sp"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/info"
@@ -35,14 +58,18 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:ellipsize="end"
-            android:singleLine="true" />
+            android:includeFontPadding="false"
+            android:singleLine="true"
+            android:textSize="11sp" />
 
         <TextView
             android:id="@+id/time"
             style="@style/SecondaryText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:includeFontPadding="false"
             android:singleLine="true"
+            android:textSize="11sp"
             android:visibility="gone" />
     </LinearLayout>
 
@@ -58,6 +85,11 @@
 
     <CheckBox
         android:id="@+id/cData"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content" />
+
+    <CheckBox
+        android:id="@+id/cMedia"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content" />
 </LinearLayout>

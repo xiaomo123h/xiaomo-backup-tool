@@ -1,5 +1,8 @@
 package r2ixzp.toolkit.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.Menu
@@ -21,6 +24,24 @@ class MainActivity : AppCompatActivity() {
     private var users: List<Pair<Int, String>> = listOf(0 to "机主")
     private var userId = 0
     @Volatile private var allApps: List<AppEntry> = emptyList()
+    // 单飞 + 短缓存：部分 ROM 批量接口只返回极少数包，需逐个补查近千次，
+    // 避免 onResume、菜单操作重复触发全量扫描
+    private val loading = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var lastLoadAt = 0L
+    private val loadCacheMs = 30_000L
+    private lateinit var loadingBox: View
+    private lateinit var loadingText: TextView
+    private var routedPermissionCenter = false
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var searchTask: Runnable? = null
+
+    /** 搜索防抖：连续输入时只过滤最后一次，避免每敲一个字就重算整张列表 */
+    private fun scheduleFilter(q: String) {
+        searchTask?.let { uiHandler.removeCallbacks(it) }
+        val r = Runnable { adapter.applyFilter(q) }
+        searchTask = r
+        uiHandler.postDelayed(r, 200)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,6 +50,8 @@ class MainActivity : AppCompatActivity() {
         userText = findViewById(R.id.userText)
         backupDirPath = findViewById(R.id.backupDirPath)
         backupDirPath.text = Prefs.backupHome
+        loadingBox = findViewById(R.id.loadingBox)
+        loadingText = findViewById(R.id.loadingText)
         val list = findViewById<RecyclerView>(R.id.list)
 
         val openApp: (AppEntry) -> Unit = { e ->
@@ -40,19 +63,88 @@ class MainActivity : AppCompatActivity() {
         adapter = AppAdapter(onClick = openApp, onLongClick = openApp)
         list.layoutManager = LinearLayoutManager(this)
         list.addItemDecoration(DividerItemDecoration(this, RecyclerView.VERTICAL))
+        // 行高固定 + 多缓存几屏，滚动时不再反复测量/重建行
+        list.setHasFixedSize(true)
+        list.setItemViewCacheSize(16)
+        // 关掉条目动画：滚动时图标按需加载会频繁局部刷新，
+        // 默认动画会让多行同时做淡入/位移，快速滑动时出现残影和重叠
+        list.itemAnimator = null
         list.adapter = adapter
 
-        // 备份目录：长按修改
-        findViewById<View>(R.id.dirRow).setOnLongClickListener {
-            editBackupDir()
-            true
+        // 备份目录：点一下复制地址，长按修改
+        findViewById<View>(R.id.dirRow).apply {
+            setOnLongClickListener {
+                editBackupDir()
+                true
+            }
+            setOnClickListener {
+                val path = Prefs.backupHome
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(ClipData.newPlainText("备份目录", path))
+                Toast.makeText(this@MainActivity, "备份目录已复制：$path", Toast.LENGTH_SHORT).show()
+            }
         }
         // 用户切换
         userText.setOnClickListener { pickUser() }
 
-        loadUsers()
-        loadApps()
-        showFirstRunGuide()
+        // 启动只停留在首页：先看简介，然后在首页内显示「加载中」做 Root/环境初始化，
+        // 初始化完直接加载应用列表，不再先跳一个单独的加载页再跳回来
+        if (!Prefs.introShown) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.AppName)
+                .setMessage(getString(R.string.app_description))
+                .setCancelable(false)
+                .setPositiveButton(R.string.ok) { _, _ ->
+                    Prefs.introShown = true
+                    startInit()
+                }
+                .setNegativeButton(R.string.cancel) { _, _ -> finish() }
+                .show()
+        } else {
+            startInit()
+        }
+    }
+
+    /** 初始化 Root / 运行环境，期间首页显示加载中，完成后直接拉起应用列表 */
+    private fun startInit() {
+        loadingBox.visibility = View.VISIBLE
+        loadingText.text = "正在检查 Root 权限…"
+        Thread {
+            if (!Root.ensure()) {
+                runOnUiThread { initFail(getString(R.string.no_root_permission)) }
+                return@Thread
+            }
+            if (!Env.isReady()) {
+                runOnUiThread { loadingText.text = "初始化环境…" }
+                if (!Env.install(this)) {
+                    runOnUiThread { initFail("环境错误：二进制部署失败，请查看错误日志") }
+                    return@Thread
+                }
+            }
+            runOnUiThread {
+                loadingText.text = "加载中…"
+                loadUsers()
+                loadApps()
+                // 权限未齐时叠加权限中心，关掉后直接回到已加载好的首页
+                if (!routedPermissionCenter &&
+                    !PermissionCenterActivity.allGranted(this) && !Prefs.permissionCenterDone
+                ) {
+                    routedPermissionCenter = true
+                    startActivity(Intent(this, PermissionCenterActivity::class.java))
+                }
+                showFirstRunGuide()
+            }
+        }.start()
+    }
+
+    private fun initFail(msg: String) {
+        loadingBox.visibility = View.GONE
+        AlertDialog.Builder(this)
+            .setTitle(R.string.AppName)
+            .setMessage(msg)
+            .setCancelable(false)
+            .setPositiveButton(R.string.ok) { _, _ -> finish() }
+            .show()
     }
 
     /** 首次启动引导：弹出查看新手教程 */
@@ -72,7 +164,12 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         backupDirPath.text = Prefs.backupHome
-        if (allApps.isNotEmpty()) loadApps()
+        if (allApps.isNotEmpty()) {
+            // 备份/恢复/删除过才强制重扫，其余情况走短缓存，避免每次返回首页都全量扫一遍
+            val dirty = BackupManager.dataDirty
+            BackupManager.dataDirty = false
+            loadApps(force = dirty)
+        }
     }
 
     /** 修改备份目录：打开文件夹选择页（与原版一致） */
@@ -115,7 +212,19 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun loadApps() {
+    private fun loadApps(force: Boolean = true) {
+        // 未强制刷新时，30 秒内复用上次结果
+        if (!force && allApps.isNotEmpty() &&
+            System.currentTimeMillis() - lastLoadAt < loadCacheMs
+        ) return
+        // 单飞：已在加载中就直接返回，避免并发重扫
+        if (!loading.compareAndSet(false, true)) return
+        // 首次加载（列表还是空的）期间在页面中间显示加载中，加载完再一次性露出列表
+        val cold = allApps.isEmpty()
+        if (cold) {
+            loadingBox.visibility = View.VISIBLE
+            loadingText.text = "加载中…"
+        }
         Thread {
             try {
                 val (pkgs, sys, frozen) = BackupManager.listPackages(userId, Prefs.displaySystemApp)
@@ -132,54 +241,75 @@ class MainActivity : AppCompatActivity() {
                         backupCount = countMap[pkg] ?: 0
                     )
                 }.toMutableList()
+                // 每个应用最新一次备份的 cpId，用于已卸载应用按需从备份包提取图标
+                val latestCp = HashMap<String, String>()
+                for (b in backups) if (b.cpIds.isNotEmpty()) latestCp[b.pkg] = b.latestCpId
                 if (userId == 0) {
                     BackupManager.enrichUser0(this, entries)
-                    // 图标懒加载到内存（数量不大，直接全载）
-                    for (e in entries) e.icon = BackupManager.icon(this, e.pkg)
-                    // 有备份的应用缓存图标，卸载后仍能显示
-                    for (e in entries) {
-                        if (e.backupCount > 0) BackupManager.saveIconCache(this, e.pkg, e.icon)
-                    }
                 } else {
-                    val def = getDrawable(android.R.drawable.sym_def_app_icon)
-                    for (e in entries) e.icon = def
+                    // 非机主用户（双开/多开）：PackageManager 拿不到该用户的应用信息，
+                    // 名称/版本优先取备份元数据，避免只显示包名
+                    val meta = backups.associateBy { it.pkg }
+                    for (e in entries) {
+                        val b = meta[e.pkg] ?: continue
+                        if (b.name.isNotEmpty()) e.label = b.name
+                        e.versionName = b.versionName
+                        e.versionCode = b.versionCode.toLong()
+                    }
+                    // 备份里没有的应用，用机主包信息兜底（双开应用通常同版本）
+                    BackupManager.enrichFallback(this, entries)
                 }
-                // 已卸载但有备份的应用也显示在列表（用于恢复），图标用缓存
+                for (e in entries) e.cpId = latestCp[e.pkg] ?: ""
+                // 图标不在这里预取：列表先用默认图标显示，滚动到哪一行才加载哪一行（IconLoader）
+                // 已卸载但有备份的应用也显示在列表（用于恢复），图标同样按需加载
                 val installedSet = HashSet(pkgs)
-                val defIcon = getDrawable(android.R.drawable.sym_def_app_icon)
                 for (b in backups) {
                     if (b.pkg !in installedSet && b.cpIds.isNotEmpty()) {
-                        // 图标优先缓存，没有则从备份 apk 提取并写入缓存
-                        val icon = BackupManager.loadIconCache(this, b.pkg)
-                            ?: BackupManager.iconFromBackup(this, b.pkg, b.latestCpId)?.also {
-                                BackupManager.saveIconCache(this, b.pkg, it)
-                            } ?: defIcon
-                        entries.add(
-                            AppEntry(
-                                pkg = b.pkg,
-                                label = b.name.ifEmpty { b.pkg },
-                                versionName = b.versionName,
-                                versionCode = b.versionCode.toLong(),
-                                backupCount = b.cpIds.size,
-                                lastUpdate = b.backupTime,
-                                installed = false,
-                                icon = icon
-                            )
+                        val e = AppEntry(
+                            pkg = b.pkg,
+                            label = b.name.ifEmpty { b.pkg },
+                            versionName = b.versionName,
+                            versionCode = b.versionCode.toLong(),
+                            backupCount = b.cpIds.size,
+                            cpId = b.latestCpId,
+                            lastUpdate = b.backupTime,
+                            installed = false
                         )
+                        entries.add(e)
                     }
                 }
+                // 标记有 SSAID 记录的应用（读 settings_ssaid.xml，只影响标签显示）
+                val ssaidSet = try {
+                    BackupManager.ssaidPackages(userId)
+                } catch (t: Throwable) {
+                    Logger.log("ssaidPackages", t); emptySet()
+                }
+                for (e in entries) e.hasSsaid = e.installed && e.pkg in ssaidSet
                 sort(entries)
                 allApps = entries
                 runOnUiThread {
                     adapter.setData(entries, Prefs.displayTime)
+                    loadingBox.visibility = View.GONE
                 }
+                lastLoadAt = System.currentTimeMillis()
             } catch (t: Throwable) {
                 Logger.log("loadApps", t)
                 runOnUiThread {
+                    loadingBox.visibility = View.GONE
                     Toast.makeText(this, "加载失败：${t.message}", Toast.LENGTH_LONG).show()
                 }
+            } finally {
+                loading.set(false)
             }
         }.start()
+    }
+
+    /** 只按当前排序规则重排已有数据，不重新扫描应用列表 */
+    private fun resortOnly() {
+        val list = allApps.toMutableList()
+        sort(list)
+        allApps = list
+        adapter.setData(list, Prefs.displayTime)
     }
 
     private fun sort(list: MutableList<AppEntry>) {
@@ -204,7 +334,7 @@ class MainActivity : AppCompatActivity() {
         sv.setOnQueryTextListener(object : androidx.appcompat.widget.SearchView.OnQueryTextListener {
             override fun onQueryTextSubmit(q: String?) = true
             override fun onQueryTextChange(newText: String?): Boolean {
-                adapter.applyFilter(newText ?: "")
+                scheduleFilter(newText ?: "")
                 return true
             }
         })
@@ -216,8 +346,10 @@ class MainActivity : AppCompatActivity() {
         menu.add(0, 6, 0, "运行命令")
         menu.add(0, 7, 0, "设置")
         menu.add(0, 12, 0, "新手教程")
+        menu.add(0, 14, 0, "局域网互传")
+        menu.add(0, 15, 0, "权限中心")
         menu.add(0, 13, 0, "谢谢支持")
-        menu.add(0, 9, 0, "关于")
+        menu.add(0, 9, 0, "应用版本")
         menu.add(0, 8, 0, "错误日志")
         menu.add(0, 1, 0, "排序").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 2, 0, "显示系统应用").setCheckable(true).setChecked(Prefs.displaySystemApp)
@@ -234,18 +366,19 @@ class MainActivity : AppCompatActivity() {
                     .setSingleChoiceItems(names, Prefs.sortBy) { d, which ->
                         Prefs.sortBy = which
                         d.dismiss()
-                        loadApps()
+                        resortOnly()
                     }.show()
             }
             2 -> {
                 Prefs.displaySystemApp = !Prefs.displaySystemApp
                 item.isChecked = Prefs.displaySystemApp
-                loadApps()
+                // 应用集合变化，需要重扫
+                loadApps(force = true)
             }
             3 -> {
                 Prefs.reverseOrder = !Prefs.reverseOrder
                 item.isChecked = Prefs.reverseOrder
-                loadApps()
+                resortOnly()
             }
             4 -> loadApps()
             6 -> startActivity(Intent(this, RunCmdActivity::class.java))
@@ -254,6 +387,8 @@ class MainActivity : AppCompatActivity() {
             9 -> startActivity(Intent(this, AboutActivity::class.java))
             12 -> startActivity(Intent(this, TutorialActivity::class.java))
             13 -> startActivity(Intent(this, SupportActivity::class.java))
+            14 -> startActivity(Intent(this, TransferActivity::class.java))
+            15 -> startActivity(Intent(this, PermissionCenterActivity::class.java))
             10 -> startActivity(
                 Intent(this, AppSelectActivity::class.java)
                     .putExtra("mode", "new").putExtra("userId", userId)

@@ -33,10 +33,19 @@ class AppBackupRestoreActivity : AppCompatActivity() {
         progress = findViewById(R.id.progress)
         scroll = output.parent as ScrollView
         findViewById<TextView>(R.id.hint).text =
-            "apk: 应用安装包(含Split)　user: /data/user 数据　data: Android/data 数据"
+            "apk: 应用安装包(含Split)　user: /data/user 数据　data: Android/data 数据　media: Android/media 文件"
 
         findViewById<Button>(R.id.btnRun).setOnClickListener {
             if (!running) run()
+        }
+
+        // 强制恢复：仅恢复时显示，默认关闭
+        val cForce = findViewById<CheckBox>(R.id.opForce)
+        if (isBackup) {
+            cForce.visibility = View.GONE
+        } else {
+            cForce.visibility = View.VISIBLE
+            cForce.isChecked = intent.getBooleanExtra("force", false)
         }
 
         // 外部指定模式（应用信息页备份弹窗）则预选并自动开始
@@ -44,6 +53,7 @@ class AppBackupRestoreActivity : AppCompatActivity() {
             findViewById<CheckBox>(R.id.opApk).isChecked = m.contains("apk")
             findViewById<CheckBox>(R.id.opUser).isChecked = m.contains("user")
             findViewById<CheckBox>(R.id.opData).isChecked = m.contains("data")
+            findViewById<CheckBox>(R.id.opMedia).isChecked = m.contains("media")
         }
         if (intent.getBooleanExtra("autoRun", false)) {
             run()
@@ -57,6 +67,7 @@ class AppBackupRestoreActivity : AppCompatActivity() {
         if (findViewById<CheckBox>(R.id.opApk).isChecked) ops.add("apk")
         if (findViewById<CheckBox>(R.id.opUser).isChecked) ops.add("user")
         if (findViewById<CheckBox>(R.id.opData).isChecked) ops.add("data")
+        if (findViewById<CheckBox>(R.id.opMedia).isChecked) ops.add("media")
         return ops.joinToString("; ")
     }
 
@@ -71,6 +82,8 @@ class AppBackupRestoreActivity : AppCompatActivity() {
         }
         running = true
         progress.visibility = View.VISIBLE
+        // 前台服务保活：备份/恢复耗时长，切到后台或息屏时不被系统冻结
+        BackupService.start(this, if (isBackup) "正在备份应用" else "正在恢复应用")
         Thread {
             val entries = pkgs.map { pkg ->
                 AppEntry(pkg).also { e ->
@@ -92,19 +105,19 @@ class AppBackupRestoreActivity : AppCompatActivity() {
                 cpIdsArr?.getOrNull(i)?.takeIf { it.isNotEmpty() } ?: globalCpId
             var ok = true
             if (isBackup) {
-                // 按 (模式, cpId) 分组，同组一次 shell 会话完成
-                val groups = LinkedHashMap<Pair<String, String?>, MutableList<AppEntry>>()
+                // 按模式分组，同组一次 shell 会话完成
+                val groups = LinkedHashMap<String, MutableList<AppEntry>>()
                 entries.forEachIndexed { i, e ->
                     val m = modeAt(i)
                     if (m.isEmpty()) return@forEachIndexed
-                    groups.getOrPut(m to cpAt(i)) { ArrayList() }.add(e)
+                    groups.getOrPut(m) { ArrayList() }.add(e)
                 }
                 if (groups.isEmpty()) {
                     appendLine("没有需要备份的分区")
                     ok = false
                 }
-                for ((key, list) in groups) {
-                    val r = BackupManager.backupApps(userId, list, key.first, key.second) { line ->
+                for ((m, list) in groups) {
+                    val r = BackupManager.backupApps(userId, list, m) { line ->
                         appendLine(line)
                     }
                     if (!r) ok = false
@@ -125,13 +138,20 @@ class AppBackupRestoreActivity : AppCompatActivity() {
                     appendLine("没有需要恢复的分区")
                     ok = false
                 }
+                var ssaidRestored = false
                 for ((m, targets) in groups) {
-                    val r = BackupManager.restoreApps(userId, targets, m) { line -> appendLine(line) }
+                    val force = findViewById<CheckBox>(R.id.opForce).isChecked
+                    val r = BackupManager.restoreApps(userId, targets, m, force) { line ->
+                        if (line.contains("ssaid:已写回")) ssaidRestored = true
+                        appendLine(line)
+                    }
                     if (!r) ok = false
                 }
+                if (ssaidRestored) appendLine("提示：安卓ID（SSAID）已写回系统设置，重启手机后生效")
             }
             runOnUiThread {
                 progress.visibility = View.GONE
+                BackupService.stop(this@AppBackupRestoreActivity)
                 appendLine(if (ok) "== 全部完成 ==" else "== 存在失败项，请检查上方日志 ==")
                 if (ok && entries.size == 1) {
                     android.widget.Toast.makeText(

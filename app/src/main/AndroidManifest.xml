@@ -1,20 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <application
         android:name=".App"
         android:label="@string/AppName"
         android:icon="@drawable/ic_launcher"
         android:theme="@style/AppTheme"
         android:largeHeap="true"
+        android:usesCleartextTraffic="true"
         android:supportsRtl="true">
-        <activity android:name=".ui.SplashActivity" android:exported="true">
+        <!-- 启动直接进首页，Root/环境初始化在首页内以「加载中」完成，不再单独跳转加载页 -->
+        <activity android:name=".ui.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".ui.MainActivity" />
         <activity android:name=".ui.AppInfoActivity" android:label="@string/app_info" />
         <activity android:name=".ui.AppBackupRestoreActivity" />
         <activity android:name=".ui.AppSelectActivity" />
@@ -25,5 +34,15 @@
         <activity android:name=".ui.TutorialActivity" android:label="新手教程" />
         <activity android:name=".ui.FolderPickerActivity" android:label="请选择文件夹" />
         <activity android:name=".ui.SupportActivity" android:label="谢谢支持" />
+        <activity android:name=".ui.TransferActivity" android:label="局域网互传" android:launchMode="singleTop" />
+        <activity android:name=".ui.PermissionCenterActivity" android:label="权限中心" android:theme="@style/PermissionCenterTheme" />
+        <service
+            android:name=".ui.TransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".ui.BackupService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

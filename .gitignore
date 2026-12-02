@@ -11,5 +11,7 @@
 local.properties
 uix.xml
 *.apk
+*.keystore
+维护说明.md
 app/build
 app/release

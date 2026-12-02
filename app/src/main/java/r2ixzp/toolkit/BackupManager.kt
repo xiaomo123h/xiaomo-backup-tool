@@ -23,19 +23,47 @@ object BackupManager {
         val users = ArrayList<Pair<Int, String>>()
         val re = Regex("UserInfo\\{(\\d+):([^:}]+)")
         for (m in re.findAll(out)) {
-            users.add(m.groupValues[1].toInt() to m.groupValues[2])
+            val id = m.groupValues[1].toInt()
+            var name = m.groupValues[2]
+            // 厂商双开用户内部名不统一（double_lay_zte_clone / XSpace 等），统一显示为「应用双开」
+            if (id == 999 || name.contains("clone", true) || name.contains("double_lay", true) ||
+                name.contains("xspace", true)) name = "应用双开"
+            users.add(id to name)
         }
         if (users.isEmpty()) users.add(0 to "机主")
         return users
     }
 
     fun listPackages(userId: Int, showSystem: Boolean): Triple<List<String>, Set<String>, Set<String>> {
-        val all = Root.su("pm list packages --user $userId 2>/dev/null")
-            .map { it.removePrefix("package:").trim() }.filter { it.isNotEmpty() }
-        val sys = Root.su("pm list packages -s --user $userId 2>/dev/null")
-            .map { it.removePrefix("package:").trim() }.toSet()
-        val frozen = Root.su("pm list packages -d --user $userId 2>/dev/null")
-            .map { it.removePrefix("package:").trim() }.toSet()
+        // 三条 pm 命令放在同一个 root shell 里执行，用标记行分段：
+        // 原来要开 3 次 shell，改成 1 次，列表加载少等两个来回
+        val out = Root.su(
+            "echo '##ALL'",
+            "pm list packages --user $userId 2>/dev/null",
+            "echo '##SYS'",
+            "pm list packages -s --user $userId 2>/dev/null",
+            "echo '##FROZEN'",
+            "pm list packages -d --user $userId 2>/dev/null"
+        )
+        val all = ArrayList<String>()
+        val sys = HashSet<String>()
+        val frozen = HashSet<String>()
+        var section = 0
+        for (raw in out) {
+            when (raw.trim()) {
+                "##ALL" -> { section = 0; continue }
+                "##SYS" -> { section = 1; continue }
+                "##FROZEN" -> { section = 2; continue }
+            }
+            val p = raw.removePrefix("package:").trim()
+            // 包名不含空白，过滤掉 pm 的提示/警告行
+            if (p.isEmpty() || p.any { it.isWhitespace() }) continue
+            when (section) {
+                0 -> all.add(p)
+                1 -> sys.add(p)
+                2 -> frozen.add(p)
+            }
+        }
         val filtered = if (showSystem) all else all.filter { it !in sys }
         return Triple(filtered, sys, frozen)
     }
@@ -48,16 +76,8 @@ object BackupManager {
         } catch (e: Throwable) {
             Logger.log("enrich", e); emptyList()
         }
-        // 部分 ROM（红魔/中兴等）批量接口会漏包，记录数量便于诊断
-        Logger.log("enrichUser0", Throwable("getInstalledPackages=${infos.size}"))
         val map = infos.associateBy { it.packageName }
-        for (e in entries) {
-            // 批量结果缺包时逐个兜底查询
-            val pi = map[e.pkg] ?: try {
-                pm.getPackageInfo(e.pkg, 0)
-            } catch (t: Throwable) {
-                Logger.log("enrichOne:${e.pkg}", t); null
-            } ?: continue
+        val fill: (AppEntry, android.content.pm.PackageInfo) -> Unit = { e, pi ->
             try {
                 val ai = pi.applicationInfo
                 var label = pm.getApplicationLabel(ai)?.toString().orEmpty()
@@ -69,6 +89,54 @@ object BackupManager {
                 e.lastUpdate = pi.lastUpdateTime
             } catch (t: Throwable) {
                 Logger.log("enrich:${e.pkg}", t)
+            }
+        }
+        // 部分 ROM（Android 17 / 定制隐私保护）批量接口只返回极少数包（如 1 个），
+        // 这里对缺包的应用逐个兜底查询，保证名称/版本/图标都能取到；
+        // 不再把「批量数量偏少」当成异常写入错误日志
+        val missed = java.util.concurrent.atomic.AtomicInteger(0)
+        val need = entries.filter { it.pkg !in map }
+        val quick = entries.filter { it.pkg in map }
+        for (e in quick) fill(e, map.getValue(e.pkg))
+        if (need.isNotEmpty()) {
+            // 逐个查询是几百次跨进程调用，串行很慢；分 4 个线程并行，首屏加载明显更快
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+            try {
+                val tasks = need.map { e ->
+                    pool.submit {
+                        val pi = try {
+                            pm.getPackageInfo(e.pkg, 0)
+                        } catch (t: Throwable) {
+                            missed.incrementAndGet(); null
+                        }
+                        if (pi != null) fill(e, pi)
+                    }
+                }
+                for (t in tasks) t.get()
+            } catch (t: Throwable) {
+                Logger.log("enrichParallel", t)
+            } finally {
+                pool.shutdown()
+            }
+        }
+        // 只有当确有应用连逐个查询都取不到信息时才记录一次，便于定位（正常设备为 0，不写日志）
+        if (missed.get() > 0) Logger.log("enrichUser0", "有 ${missed.get()} 个应用无法读取包信息（批量接口返回 ${infos.size} 个）")
+    }
+
+    /** 非机主用户兜底：备份里没有元数据时用当前用户包信息补名称/版本，至少不显示包名 */
+    fun enrichFallback(ctx: Context, entries: List<AppEntry>) {
+        val pm = ctx.packageManager
+        for (e in entries) {
+            if (e.label.isNotEmpty() && e.versionName.isNotEmpty()) continue
+            val pi = try { pm.getPackageInfo(e.pkg, 0) } catch (t: Throwable) { continue }
+            try {
+                if (e.label.isEmpty()) e.label = pm.getApplicationLabel(pi.applicationInfo)?.toString().orEmpty()
+                if (e.versionName.isEmpty()) {
+                    e.versionName = pi.versionName ?: ""
+                    e.versionCode = pi.longVersionCode
+                }
+            } catch (t: Throwable) {
+                Logger.log("enrichFallback:${e.pkg}", t)
             }
         }
     }
@@ -83,9 +151,18 @@ object BackupManager {
 
     // ---------------- 图标缓存（已卸载应用的备份仍显示原图标） ----------------
 
-    fun saveIconCache(ctx: Context, pkg: String, icon: android.graphics.drawable.Drawable?) {
+    fun saveIconCache(
+        ctx: Context,
+        pkg: String,
+        icon: android.graphics.drawable.Drawable?,
+        updatedAt: Long = 0L
+    ) {
         if (icon == null) return
         try {
+            val f = java.io.File(ctx.filesDir, "icons/$pkg.png")
+            // 缓存依然新鲜（应用没更新过）就不重复编码写盘：
+            // 原来每次刷新列表都会给几百个应用重写 PNG，白白拖慢加载并产生大量 IO
+            if (f.isFile && f.lastModified() >= updatedAt) return
             val bmp = if (icon is android.graphics.drawable.BitmapDrawable) {
                 icon.bitmap
             } else {
@@ -157,14 +234,14 @@ object BackupManager {
     private fun jsonEscape(s: String): String =
         s.replace("\\", "\\\\").replace("\"", "\\\"")
 
-    fun writeBackupInfo(pkg: String, e: AppEntry, cpId: String) {
+    fun writeBackupInfo(pkg: String, e: AppEntry, cpId: String, ssaid: String? = null) {
         val path = "${backupHome()}/AppBackup/$pkg/AppBackup.Info"
         val time = if (cpId.length == 14 && cpId.startsWith("20")) {
             try { cpIdFmt.parse(cpId)?.time ?: System.currentTimeMillis() } catch (t: Throwable) {
                 System.currentTimeMillis()
             }
         } else cpId.toLongOrNull() ?: System.currentTimeMillis()
-        // 已存在则保留 note 和 cpNotes
+        // 已存在则保留 note、cpNotes、ssaid
         val oldRaw = readBackupInfoRaw(pkg)
         val o = try {
             if (oldRaw != null) JSONObject(oldRaw) else JSONObject()
@@ -176,6 +253,10 @@ object BackupManager {
         o.put("versionName", e.versionName)
         if (!o.has("note")) o.put("note", "")
         if (!o.has("cpNotes")) o.put("cpNotes", JSONObject())
+        // 每次备份单独记录 SSAID（cpId -> 值），覆盖备份时更新同一条
+        val ss = o.optJSONObject("ssaid") ?: JSONObject()
+        if (ssaid.isNullOrEmpty()) ss.remove(cpId) else ss.put(cpId, ssaid)
+        o.put("ssaid", ss)
         Root.su("printf '%s' ${Root.esc(o.toString())} > ${Root.esc(path)}")
     }
 
@@ -187,40 +268,117 @@ object BackupManager {
 
     // ---------------- 备份 / 恢复 ----------------
 
-    /** mode 形如 "apk; user; data"；cpIdOverride 用于覆盖备份（沿用原 cpId） */
+    /** 备份 / 恢复 / 删除发生后置为 true，首页 onResume 才需要全量重扫 */
+    @Volatile
+    var dataDirty = false
+
+    /** mode 形如 "apk; user; data" */
     fun backupApps(
         userId: Int, apps: List<AppEntry>, mode: String,
-        cpIdOverride: String? = null,
         onLine: (String) -> Unit
     ): Boolean {
+        dataDirty = true
         val cpIds = HashMap<String, String>()
         val cmds = ArrayList<String>()
         cmds.add(ENV)
         cmds.add("app_init $userId ${Root.esc(backupHome())} 1 0")
-        cmds.add("compress_init ${Root.esc(Prefs.backupExt)} ${Prefs.compressLevel}")
+        cmds.add("compress_init ${Prefs.backupExt} ${Prefs.compressLevel}")
         for (a in apps) {
-            val cpId = cpIdOverride ?: newCpId()
+            val cpId = newCpId()
             cpIds[a.pkg] = cpId
             cmds.add("app_backup ${a.pkg} $cpId ${Root.esc(mode)}")
         }
         var failed = false
+        val ssaid = HashMap<String, String>()
         val ok = Root.suLines(cmds) { line ->
-            if (line.startsWith("!!") || line.contains("错误")) failed = true
+            // ssaid 读取失败只影响该应用的身份还原，不算备份失败
+            if (line.startsWith("ssaid:")) {
+                val rest = line.removePrefix("ssaid:")
+                val i = rest.indexOf(':')
+                if (i > 0) ssaid[rest.substring(0, i)] = rest.substring(i + 1)
+            } else if (!line.startsWith("!!ssaid:") &&
+                (line.startsWith("!!") || line.contains("错误"))
+            ) failed = true
             onLine(line)
         }
         if (ok && !failed) {
-            for (a in apps) writeBackupInfo(a.pkg, a, cpIds[a.pkg] ?: "")
+            for (a in apps) writeBackupInfo(a.pkg, a, cpIds[a.pkg] ?: "", ssaid[a.pkg])
         }
         return ok && !failed
     }
 
+    /** 恢复所需空间估算：优先用压缩包内记录的解压后大小，取不到按压缩包 ×3 估算 */
+    private fun estimateRestoreBytes(targets: List<Pair<AppEntry, String>>, mode: String): Long {
+        val parts = mode.split(';', ',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (parts.isEmpty() || targets.isEmpty()) return 0L
+        val pairs = targets.filter { it.second.isNotEmpty() }
+            .joinToString(" ") { "${it.first.pkg}:${it.second}" }
+        if (pairs.isEmpty()) return 0L
+        val home = backupHome()
+        val script = "$ENV; H=${Root.esc(home)}/AppBackup; " +
+            "for pair in $pairs; do p=\${pair%:*}; c=\${pair#*:}; d=\"\$H/\$p\"; " +
+            "[ -d \"\$d\" ] || continue; for f in \"\$d/\$c\"-*.tar*; do [ -f \"\$f\" ] || continue; " +
+            "s=\$(stat -c%s \"\$f\" 2>/dev/null); u=\$(zstd -l \"\$f\" 2>/dev/null | tail -1 | awk '{print \$4}'); " +
+            "echo \"\${f##*/}|\$s|\$u\"; done; done"
+        var total = 0L
+        for (line in Root.su(script)) {
+            val cols = line.split('|')
+            if (cols.size < 2) continue
+            val name = cols[0]
+            val type = name.substringAfter('-', "").substringBefore('.')
+            val want = when (type) {
+                "apk", "apk_obb" -> "apk" in parts
+                "user", "user_de" -> "user" in parts
+                "data" -> "data" in parts
+                "media" -> "media" in parts
+                else -> false
+            }
+            if (!want) continue
+            val packed = cols[1].trim().toLongOrNull() ?: continue
+            val unpacked = cols.getOrNull(2)?.trim()?.toLongOrNull() ?: 0L
+            total += when {
+                unpacked > 0L -> unpacked
+                Prefs.backupExt == ".tar" -> packed
+                else -> packed * 3
+            }
+        }
+        return total
+    }
+
+    /** /data 分区可用字节数，取不到返回 0（视为未知，不拦截） */
+    private fun availableBytes(): Long {
+        val line = Root.su("df -k /data 2>/dev/null").lastOrNull { it.contains("/") && !it.startsWith("Filesystem") }
+            ?: return 0L
+        val cols = line.trim().split(Regex("\\s+"))
+        val kb = cols.getOrNull(3)?.toLongOrNull() ?: return 0L
+        return kb * 1024
+    }
+
     fun restoreApps(
         userId: Int, targets: List<Pair<AppEntry, String>>, mode: String,
+        force: Boolean = false,
         onLine: (String) -> Unit
     ): Boolean {
+        dataDirty = true
+        // 空间预检：空间不够时直接拦下，避免恢复到一半失败还破坏了原数据
+        if (!force) {
+            val need = estimateRestoreBytes(targets, mode)
+            val avail = availableBytes()
+            if (need > 0 && avail > 0 && need > avail) {
+                onLine("!!存储空间不足：恢复约需 ${LanTransfer.humanSize(need)}，当前可用 ${LanTransfer.humanSize(avail)}")
+                onLine("提示：先清理空间再试，或勾选「强制恢复」跳过检查")
+                return false
+            }
+        }
         val compat = if (Prefs.compatibilityMode) 1 else 0
+        // 取出每次备份记录的 SSAID，恢复应用数据后一并还原
+        val backups = try { listBackups().associateBy { it.pkg } } catch (t: Throwable) {
+            Logger.log("restore:listBackups", t); emptyMap()
+        }
         val cmds = ArrayList<String>()
         cmds.add(ENV)
+        // 强制恢复：脚本里解析/解压失败也不回滚，继续尽力恢复
+        if (force) cmds.add("FORCE_RESTORE=1")
         cmds.add("app_init $userId ${Root.esc(backupHome())} 0 $compat")
         for ((a, cpId) in targets) {
             if (cpId.isEmpty()) {
@@ -228,10 +386,17 @@ object BackupManager {
                 return false
             }
             cmds.add("app_restore ${a.pkg} $cpId ${Root.esc(mode)}")
+            // SSAID 属于应用身份，只有勾选 user 分区时才还原；失败不影响数据恢复
+            val sv = backups[a.pkg]?.cpSsaid?.get(cpId)
+            if (mode.contains("user") && !sv.isNullOrEmpty()) {
+                cmds.add("ssaid_restore_value ${Root.esc(a.pkg)} ${Root.esc(sv)} || echo '!!ssaid:还原失败'")
+            }
         }
         var failed = false
         val ok = Root.suLines(cmds) { line ->
-            if (line.startsWith("!!") || line.contains("错误")) failed = true
+            if (!line.startsWith("!!ssaid:") &&
+                (line.startsWith("!!") || line.contains("错误")) && !force
+            ) failed = true
             onLine(line)
         }
         return ok && !failed
@@ -256,7 +421,7 @@ object BackupManager {
 
     // ---------------- 备份列表 / 管理 ----------------
 
-    private val fileRe = Regex("^(.+)-(apk|apk_obb|user|user_de|data)\\.tar(\\.\\w+)?$")
+    private val fileRe = Regex("^(.+)-(apk|apk_obb|user|user_de|data|media)\\.tar(\\.\\w+)?$")
 
     fun listBackups(): List<BackupEntry> {
         val home = backupHome()
@@ -290,6 +455,15 @@ object BackupManager {
                             c.cpNotes[k] = cn.optString(k)
                         }
                     }
+                    // 解析每次备份记录的 SSAID
+                    val ss = o.optJSONObject("ssaid")
+                    if (ss != null) {
+                        val it = ss.keys()
+                        while (it.hasNext()) {
+                            val k = it.next()
+                            c.cpSsaid[k] = ss.optString(k)
+                        }
+                    }
                 } catch (t: Throwable) {
                     Logger.log("parseInfo", t)
                 }
@@ -314,6 +488,7 @@ object BackupManager {
                         val part = when (m.groupValues[2]) {
                             "apk", "apk_obb" -> "apk"
                             "user", "user_de" -> "user"
+                            "media" -> "media"
                             else -> "data"
                         }
                         cur!!.cpParts.getOrPut(cp) { HashSet() }.add(part)
@@ -327,21 +502,38 @@ object BackupManager {
     }
 
     fun deleteBackup(pkg: String, cpId: String?) {
+        dataDirty = true
         val dir = "${backupHome()}/AppBackup/$pkg"
         if (cpId == null) {
             Root.su("rm -rf ${Root.esc(dir)}")
         } else {
             Root.su("rm -f ${Root.esc(dir)}/$cpId-*.tar*")
+            removeBackupSsaid(pkg, cpId)
         }
+    }
+
+    /** 删除某次备份时一并清掉它的 SSAID 记录 */
+    private fun removeBackupSsaid(pkg: String, cpId: String) {
+        val p = "${backupHome()}/AppBackup/$pkg/AppBackup.Info"
+        val raw = readBackupInfoRaw(pkg) ?: return
+        val o = try { JSONObject(raw) } catch (t: Throwable) { return }
+        val ss = o.optJSONObject("ssaid") ?: return
+        if (!ss.has(cpId)) return
+        ss.remove(cpId)
+        o.put("ssaid", ss)
+        Root.su("printf '%s' ${Root.esc(o.toString())} > ${Root.esc(p)}")
     }
 
     /** 只删除某次备份的指定分区；删完若目录只剩 AppBackup.Info 则整目录删除 */
     fun deleteBackupParts(pkg: String, cpId: String, parts: Set<String>) {
+        dataDirty = true
         val dir = "${backupHome()}/AppBackup/$pkg"
         val pats = ArrayList<String>()
         if ("apk" in parts) { pats.add("$cpId-apk.tar*"); pats.add("$cpId-apk_obb.tar*") }
         if ("user" in parts) { pats.add("$cpId-user.tar*"); pats.add("$cpId-user_de.tar*") }
         if ("data" in parts) pats.add("$cpId-data.tar*")
+        // media 分区以前漏了匹配，只勾 media 时会一个文件都不删
+        if ("media" in parts) pats.add("$cpId-media.tar*")
         if (pats.isEmpty()) return
         val script = buildString {
             append("D=${Root.esc(dir)}; rm -f")
@@ -350,16 +542,55 @@ object BackupManager {
             append("if [ -z \"\$left\" ] || [ \"\$left\" = \"AppBackup.Info\" ]; then rm -rf \"\$D\"; fi")
         }
         Root.su(script)
+        // SSAID 属于应用身份，删掉 user 分区时一并清除记录
+        if ("user" in parts) removeBackupSsaid(pkg, cpId)
     }
 
-    /** 某次备份各部分(apk/user/data)的压缩包总大小（字节） */
+    /** 当前用户下所有存在 SSAID 记录的应用包名（读 settings_ssaid.xml） */
+    fun ssaidPackages(userId: Int): Set<String> {
+        val out = Root.su("$ENV; ssaid_list_user $userId")
+        return out.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    /** 应用当前在磁盘上的各分区大小（字节），key: apk/user/data/media */
+    fun appPartSizes(userId: Int, pkg: String): Map<String, Long> {
+        val map = linkedMapOf("apk" to 0L, "user" to 0L, "data" to 0L, "media" to 0L)
+        val q = Root.esc(pkg)
+        // 安装包：pm path 列出的 base/split 文件 + obb
+        val apkOut = Root.su(
+            "pm path --user $userId $q 2>/dev/null | sed 's/^package://'" +
+                " | xargs -r stat -c%s 2>/dev/null"
+        )
+        for (l in apkOut) map["apk"] = (map["apk"] ?: 0L) + (l.trim().toLongOrNull() ?: 0L)
+        val du = Root.su(
+            // 大目录（微信等）du 可能跑很久，兜底限时 60 秒，避免 root 调用挂死；
+            // 正常情况下几秒内返回，界面侧另有 10 秒降级显示
+            "timeout 60 du -sk /data/user/$userId/$q /data/user_de/$userId/$q" +
+                " /sdcard/Android/data/$q /sdcard/Android/media/$q /sdcard/Android/obb/$q 2>/dev/null"
+        )
+        for (line in du) {
+            val parts = line.trim().split(Regex("\\s+"), 2)
+            val kb = parts.getOrNull(0)?.toLongOrNull() ?: continue
+            val path = parts.getOrNull(1) ?: continue
+            val key = when {
+                path.contains("/obb/") -> "apk"
+                path.contains("/Android/data/") -> "data"
+                path.contains("/Android/media/") -> "media"
+                else -> "user"
+            }
+            map[key] = (map[key] ?: 0L) + kb * 1024
+        }
+        return map
+    }
+
+    /** 某次备份各部分(apk/user/data/media)的压缩包总大小（字节） */
     fun backupPartSizes(pkg: String, cpId: String): Map<String, Long> {
         val dir = "${backupHome()}/AppBackup/$pkg"
         val out = Root.su(
             "cd ${Root.esc(dir)} 2>/dev/null && for f in $cpId-*.tar*; do " +
                 "[ -f \"\$f\" ] && echo \"\$f \$(stat -c%s \"\$f\")\"; done"
         )
-        val map = linkedMapOf("apk" to 0L, "user" to 0L, "data" to 0L)
+        val map = linkedMapOf("apk" to 0L, "user" to 0L, "data" to 0L, "media" to 0L)
         for (line in out) {
             val sp = line.lastIndexOf(' ')
             if (sp <= 0) continue
@@ -369,6 +600,7 @@ object BackupManager {
                 name.contains("-apk.") || name.contains("-apk_obb.") -> "apk"
                 name.contains("-user.") || name.contains("-user_de.") -> "user"
                 name.contains("-data.") -> "data"
+                name.contains("-media.") -> "media"
                 else -> continue
             }
             map[key] = (map[key] ?: 0L) + size

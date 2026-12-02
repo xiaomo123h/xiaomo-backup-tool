@@ -10,12 +10,34 @@
         <item name="android:textColorSecondary">#4b4358</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="buttonStyle">@style/AppButton</item>
+        <item name="android:buttonStyle">@style/AppButton</item>
         <item name="alertDialogTheme">@style/AppAlertDialog</item>
+        <item name="popupMenuStyle">@style/AppPopupMenu</item>
+        <item name="actionOverflowMenuStyle">@style/AppOverflowMenu</item>
+    </style>
+
+    <!-- 所有弹出菜单统一圆角，避免直角 -->
+    <style name="AppPopupMenu" parent="Widget.AppCompat.Light.PopupMenu">
+        <item name="android:popupBackground">@drawable/popup_bg</item>
+    </style>
+
+    <style name="AppOverflowMenu" parent="Widget.AppCompat.Light.PopupMenu.Overflow">
+        <item name="android:popupBackground">@drawable/popup_bg</item>
     </style>
 
     <style name="AppAlertDialog" parent="ThemeOverlay.AppCompat.Dialog.Alert">
         <item name="android:windowBackground">@drawable/dialog_bg</item>
         <item name="colorAccent">#0061a3</item>
+    </style>
+
+    <!-- 权限中心：无标题栏、纯黑背景 -->
+    <style name="PermissionCenterTheme" parent="Theme.AppCompat.NoActionBar">
+        <item name="colorPrimary">#000000</item>
+        <item name="colorPrimaryDark">#000000</item>
+        <item name="colorAccent">#2C6BED</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
     </style>
 
     <!-- 原版圆角胶囊按钮：浅紫底 + 深蓝字 -->

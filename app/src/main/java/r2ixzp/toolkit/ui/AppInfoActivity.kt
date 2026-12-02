@@ -91,8 +91,16 @@ class AppInfoActivity : AppCompatActivity() {
             } catch (t: Throwable) {
                 Logger.log("loadBackups", t); backupEntry
             }
+            // 备份里记录过 SSAID，或系统当前仍有该应用的 SSAID 时，名称旁显示标签
+            val hasSsaid = entry?.cpSsaid?.values?.any { it.isNotEmpty() } == true || try {
+                BackupManager.ssaidPackages(userId).contains(pkg)
+            } catch (t: Throwable) {
+                Logger.log("ssaidPackages", t); false
+            }
             runOnUiThread {
                 backupEntry = entry
+                findViewById<TextView>(R.id.tagSsaid).visibility =
+                    if (hasSsaid) View.VISIBLE else View.GONE
                 refreshInfo()
                 showRows()
                 invalidateOptionsMenu()
@@ -118,7 +126,8 @@ class AppInfoActivity : AppCompatActivity() {
         val title = if (e.versionName.isNotEmpty())
             "${e.name.ifEmpty { pkg }} ${e.versionName}(${e.versionCode})" else e.name.ifEmpty { pkg }
         val rows = e.cpIds.map { cpId ->
-            Triple(cpId, "${cpTime(cpId)} | $cpId", e.cpNote(cpId).ifEmpty { "(无备注)" })
+            val ss = if (e.cpSsaidValue(cpId).isNotEmpty()) " | 安卓ID（SSAID）" else ""
+            Triple(cpId, "${cpTime(cpId)} | $cpId$ss", e.cpNote(cpId).ifEmpty { "(无备注)" })
         }
         lv.adapter = object : ArrayAdapter<Triple<String, String, String>>(
             this, R.layout.item_backup_entry, rows
@@ -163,7 +172,7 @@ class AppInfoActivity : AppCompatActivity() {
             .show()
     }
 
-    // ---------------- 备份管理弹窗（覆盖备份/删除/恢复） ----------------
+    // ---------------- 备份管理弹窗（删除/恢复） ----------------
 
     private fun fmtSize(b: Long): String = when {
         b >= 1L shl 30 -> "%.2fG".format(b / 1073741824.0)
@@ -177,7 +186,9 @@ class AppInfoActivity : AppCompatActivity() {
             val sizes = try { BackupManager.backupPartSizes(pkg, cpId) } catch (t: Throwable) {
                 Logger.log("partSizes", t); emptyMap()
             }
-            runOnUiThread { showManageDialog(cpId, title, sizes) }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) showManageDialog(cpId, title, sizes)
+            }
         }.start()
     }
 
@@ -186,25 +197,50 @@ class AppInfoActivity : AppCompatActivity() {
         val cApk = v.findViewById<CheckBox>(R.id.mApk)
         val cUser = v.findViewById<CheckBox>(R.id.mUser)
         val cData = v.findViewById<CheckBox>(R.id.mData)
-        val boxes = mapOf("apk" to cApk, "user" to cUser, "data" to cData)
+        val cMedia = v.findViewById<CheckBox>(R.id.mMedia)
+        val cForce = v.findViewById<CheckBox>(R.id.mForce)
+        val boxes = mapOf("apk" to cApk, "user" to cUser, "data" to cData, "media" to cMedia)
+        val cards = mapOf(
+            "apk" to v.findViewById<View>(R.id.cardApk),
+            "user" to v.findViewById<View>(R.id.cardUser),
+            "data" to v.findViewById<View>(R.id.cardData),
+            "media" to v.findViewById<View>(R.id.cardMedia)
+        )
+        val sizeViews = mapOf(
+            "apk" to v.findViewById<TextView>(R.id.sizeApk),
+            "user" to v.findViewById<TextView>(R.id.sizeUser),
+            "data" to v.findViewById<TextView>(R.id.sizeData),
+            "media" to v.findViewById<TextView>(R.id.sizeMedia)
+        )
         for ((k, box) in boxes) {
             val size = sizes[k] ?: 0L
-            box.text = "$k ${fmtSize(size)}"
-            if (size <= 0L) { box.isChecked = false; box.isEnabled = false }
+            sizeViews[k]?.text = if (size > 0L) fmtSize(size) else "无"
+            if (size <= 0L) {
+                box.isChecked = false
+                box.isEnabled = false
+                cards[k]?.alpha = 0.45f
+            }
+            // 点整张卡片也能切换勾选
+            cards[k]?.setOnClickListener {
+                if (box.isEnabled) box.isChecked = !box.isChecked
+            }
         }
         fun selectedMode(): String {
             val ops = ArrayList<String>()
             if (cApk.isChecked) ops.add("apk")
             if (cUser.isChecked) ops.add("user")
             if (cData.isChecked) ops.add("data")
+            if (cMedia.isChecked) ops.add("media")
             return ops.joinToString("; ")
         }
         val dlg = AlertDialog.Builder(this)
-            .setTitle(title)
+            .setTitle(
+                if (backupEntry?.cpSsaidValue(cpId).isNullOrEmpty()) title
+                else "$title · 安卓ID（SSAID）"
+            )
             .setView(v)
             .setPositiveButton(R.string.restore, null)
             .setNegativeButton(R.string.delete, null)
-            .setNeutralButton("覆盖备份", null)
             .show()
         // 恢复
         dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -218,6 +254,7 @@ class AppInfoActivity : AppCompatActivity() {
                     .putExtra("pkgs", arrayOf(pkg))
                     .putExtra("mode", m)
                     .putExtra("cpId", cpId)
+                    .putExtra("force", cForce.isChecked)
                     .putExtra("autoRun", true)
             )
         }
@@ -231,30 +268,64 @@ class AppInfoActivity : AppCompatActivity() {
                 }.start()
             }
         }
-        // 覆盖备份
-        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-            val m = selectedMode()
-            if (m.isEmpty()) return@setOnClickListener
-            dlg.dismiss()
-            startActivity(
-                Intent(this, AppBackupRestoreActivity::class.java)
-                    .putExtra("isBackup", true)
-                    .putExtra("userId", userId)
-                    .putExtra("pkgs", arrayOf(pkg))
-                    .putExtra("mode", m)
-                    .putExtra("cpId", cpId)
-                    .putExtra("autoRun", true)
-            )
-        }
     }
 
     // ---------------- 新备份弹窗 ----------------
 
     private fun showBackupDialog() {
-        val v = layoutInflater.inflate(R.layout.dialog_backup, null)
-        val cApk = v.findViewById<CheckBox>(R.id.dApk)
-        val cUser = v.findViewById<CheckBox>(R.id.dUser)
-        val cData = v.findViewById<CheckBox>(R.id.dData)
+        // 与恢复弹窗共用四卡片布局，备份时不显示“强制恢复”，大小显示当前占用
+        val v = layoutInflater.inflate(R.layout.dialog_backup_manage, null)
+        v.findViewById<CheckBox>(R.id.mForce).visibility = View.GONE
+        val cApk = v.findViewById<CheckBox>(R.id.mApk)
+        val cUser = v.findViewById<CheckBox>(R.id.mUser)
+        val cData = v.findViewById<CheckBox>(R.id.mData)
+        val cMedia = v.findViewById<CheckBox>(R.id.mMedia)
+        val boxes = mapOf("apk" to cApk, "user" to cUser, "data" to cData, "media" to cMedia)
+        val cards = mapOf(
+            "apk" to v.findViewById<View>(R.id.cardApk),
+            "user" to v.findViewById<View>(R.id.cardUser),
+            "data" to v.findViewById<View>(R.id.cardData),
+            "media" to v.findViewById<View>(R.id.cardMedia)
+        )
+        val sizeViews = mapOf(
+            "apk" to v.findViewById<TextView>(R.id.sizeApk),
+            "user" to v.findViewById<TextView>(R.id.sizeUser),
+            "data" to v.findViewById<TextView>(R.id.sizeData),
+            "media" to v.findViewById<TextView>(R.id.sizeMedia)
+        )
+        for (tv in sizeViews.values) tv.text = "统计中…"
+        for ((k, box) in boxes) {
+            cards[k]?.setOnClickListener { if (box.isEnabled) box.isChecked = !box.isChecked }
+        }
+        // 大目录（微信等）统计耗时长，10 秒还没出结果就先把“统计中…”降级成“—”，
+        // 不让界面一直转；真实大小稍后返回时再覆盖
+        val statsDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (!statsDone.get()) {
+                for (tv in sizeViews.values) if (tv.text == "统计中…") tv.text = "—"
+            }
+        }, 10_000)
+        Thread {
+            val sizes = try {
+                BackupManager.appPartSizes(userId, pkg)
+            } catch (e: Exception) {
+                emptyMap<String, Long>()
+            }
+            statsDone.set(true)
+            if (isFinishing || isDestroyed) return@Thread
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                for ((k, box) in boxes) {
+                    val size = sizes[k] ?: 0L
+                    sizeViews[k]?.text = if (size > 0L) fmtSize(size) else "无"
+                    if (size <= 0L) {
+                        box.isChecked = false
+                        box.isEnabled = false
+                        cards[k]?.alpha = 0.45f
+                    }
+                }
+            }
+        }.start()
         AlertDialog.Builder(this)
             .setTitle(R.string.backup)
             .setView(v)
@@ -264,6 +335,7 @@ class AppInfoActivity : AppCompatActivity() {
                 if (cApk.isChecked) ops.add("apk")
                 if (cUser.isChecked) ops.add("user")
                 if (cData.isChecked) ops.add("data")
+                if (cMedia.isChecked) ops.add("media")
                 if (ops.isEmpty()) return@setPositiveButton
                 startActivity(
                     Intent(this, AppBackupRestoreActivity::class.java)
@@ -335,10 +407,12 @@ class AppInfoActivity : AppCompatActivity() {
                 Logger.log("appOp", t); "错误: ${t.message}"
             }
             runOnUiThread {
-                AlertDialog.Builder(this)
-                    .setMessage(r.trim().ifEmpty { "完成" })
-                    .setPositiveButton(R.string.ok, null)
-                    .show()
+                if (!isFinishing && !isDestroyed) {
+                    AlertDialog.Builder(this)
+                        .setMessage(r.trim().ifEmpty { "完成" })
+                        .setPositiveButton(R.string.ok, null)
+                        .show()
+                }
             }
         }.start()
     }

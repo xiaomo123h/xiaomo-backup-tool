@@ -12,14 +12,31 @@ android {
         applicationId = "r2ixzp.toolkit"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1124
-        versionName = "1.1.9"
+        versionCode = 1168
+        versionName = "1.2.31"
     }
 
+    // 本地有 debug.keystore 时用它签名；其他人克隆后没有该文件则退回系统默认 debug 签名
+    val localKeystore = rootProject.file("debug.keystore")
+    signingConfigs {
+        if (localKeystore.exists()) {
+            create("projectDebug") {
+                storeFile = localKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
     buildTypes {
+        val sign = if (localKeystore.exists()) signingConfigs.getByName("projectDebug")
+        else signingConfigs.getByName("debug")
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = sign
+        }
+        debug {
+            signingConfig = sign
         }
     }
     compileOptions {
