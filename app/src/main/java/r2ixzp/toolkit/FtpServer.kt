@@ -22,7 +22,6 @@ object FtpServer {
 
     const val DEFAULT_PORT = 2121
     private const val ROOT = "/storage/emulated/0"
-    private val PUBLIC_CMDS = setOf("USER", "PASS", "QUIT", "FEAT", "SYST", "OPTS", "NOOP")
 
     private var server: ServerSocket? = null
     private val running = AtomicBoolean(false)
@@ -30,27 +29,8 @@ object FtpServer {
 
     val isRunning: Boolean get() = running.get()
 
-    /** 本次启动随机生成的登录账号/密码（「电脑互传」页展示给用户） */
-    @Volatile
-    var loginUser: String = ""
-        private set
-    @Volatile
-    var loginPass: String = ""
-        private set
-
-    private fun randomCred(): Pair<String, String> {
-        val rnd = java.security.SecureRandom()
-        fun pick(chars: String, n: Int) =
-            (1..n).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
-        return "xm" + pick("0123456789", 4) to pick("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 6)
-    }
-
     fun start(port: Int = DEFAULT_PORT): Int {
         stop()
-        randomCred().let {
-            loginUser = it.first
-            loginPass = it.second
-        }
         var p = port
         var ss: ServerSocket? = null
         while (p < port + 20 && ss == null) {
@@ -89,8 +69,6 @@ object FtpServer {
         var pasv: ServerSocket? = null
         var cwd = "/"
         var renameFrom: String? = null
-        var authed = false
-        var user = ""
         try {
             sock.soTimeout = 120000
             val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
@@ -127,24 +105,9 @@ object FtpServer {
                 } else {
                     rawArg
                 }
-                // 未登录只允许认证类命令，防止绕过账号密码直接读写文件
-                if (!authed && cmd !in PUBLIC_CMDS) {
-                    reply("530 请先登录")
-                    continue
-                }
                 when (cmd) {
-                    "USER" -> {
-                        user = arg
-                        reply("331 请输入密码")
-                    }
-                    "PASS" -> {
-                        if (user == loginUser && arg == loginPass) {
-                            authed = true
-                            reply("230 登录成功")
-                        } else {
-                            reply("530 账号或密码错误")
-                        }
-                    }
+                    "USER" -> reply("331 无需密码，直接回车")
+                    "PASS" -> reply("230 登录成功")
                     "SYST" -> reply("215 UNIX Type: L8")
                     "FEAT" -> {
                         reply("211-Features:")

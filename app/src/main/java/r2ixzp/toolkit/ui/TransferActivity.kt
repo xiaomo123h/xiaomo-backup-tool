@@ -43,7 +43,6 @@ class TransferActivity : AppCompatActivity() {
     private lateinit var pcAddr: TextView
     private lateinit var pcHost: TextView
     private lateinit var pcPort: TextView
-    private lateinit var pcAuth: TextView
     private lateinit var pcState: TextView
     private lateinit var btnPc: Button
 
@@ -223,7 +222,6 @@ class TransferActivity : AppCompatActivity() {
     }
 
     private fun refreshServerUi() {
-        pcAuth.text = authText()
         if (LanTransfer.isRunning) {
             btnServer.text = "停止服务"
             btnPc.text = "停止服务"
@@ -240,14 +238,6 @@ class TransferActivity : AppCompatActivity() {
             pcState.text = ""
         }
     }
-
-    /** 登录账号/密码提示：每次启动服务随机生成 */
-    private fun authText(): String =
-        if (FtpServer.isRunning && FtpServer.loginUser.isNotEmpty()) {
-            "登录账号：${FtpServer.loginUser}　登录密码：${FtpServer.loginPass}\n（每次启动随机生成，点一下复制）"
-        } else {
-            "登录账号：—　登录密码：—\n（启动服务后显示）"
-        }
 
     /** 更新「主机 / 端口」拆分提示，空值表示隐藏 */
     private fun setPcParts(host: String, port: String) {
@@ -275,7 +265,7 @@ class TransferActivity : AppCompatActivity() {
         ).apply { topMargin = pad(14) })
 
         pcPanel.addView(TextView(this).apply {
-            text = "使用方法：\n1. 电脑和手机连接同一个 WiFi（同一路由器），电脑不需要装任何软件\n2. 点下面「启动服务」\n3. 【电脑】打开「此电脑 / 资源管理器」，地址栏粘贴下面整串 ftp:// 地址后回车，弹窗里填下面显示的账号和密码\n4. 【手机文件管理器】MT 管理器 / ES 文件浏览器等：新建 FTP，类型选 FTP\n     · 主机：填下面「主机」那一行的 IP，例如 192.168.2.102（不带 ftp://，不带冒号）\n     · 端口：填下面「端口」那一行的数字，例如 2121\n     · 用户名 / 密码：填下面「登录账号 / 登录密码」显示的内容\n5. 就能像 U 盘一样直接浏览手机内部存储，下载、上传、删除、改名都可以"
+            text = "使用方法：\n1. 电脑和手机连接同一个 WiFi（同一路由器），电脑不需要装任何软件\n2. 点下面「启动服务」\n3. 【电脑】打开「此电脑 / 资源管理器」，地址栏粘贴下面整串 ftp:// 地址后回车（用户名密码随便填）\n4. 【手机文件管理器】MT 管理器 / ES 文件浏览器等：新建 FTP，类型选 FTP\n     · 主机：填下面「主机」那一行的 IP，例如 192.168.2.102（不带 ftp://，不带冒号）\n     · 端口：填下面「端口」那一行的数字，例如 2121\n     · 用户名填 anonymous，密码留空\n5. 就能像 U 盘一样直接浏览手机内部存储，下载、上传、删除、改名都可以"
             textSize = 14f
             setTextColor(0xFF555555.toInt())
             setLineSpacing(pad(4).toFloat(), 1f)
@@ -370,33 +360,6 @@ class TransferActivity : AppCompatActivity() {
         }
         partsCard.addView(pcPort, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         pcPanel.addView(partsCard, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = pad(6) })
-
-        // 每次启动随机生成的登录账号/密码，点一下复制
-        pcAuth = TextView(this).apply {
-            text = authText()
-            textSize = 14f
-            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-            setTextColor(0xFF2F6FD0.toInt())
-            setPadding(pad(12), pad(10), pad(12), pad(10))
-            isClickable = true
-            background = ContextCompat.getDrawable(this@TransferActivity, R.drawable.bg_support_card)
-            setOnClickListener {
-                if (!FtpServer.isRunning) {
-                    Toast.makeText(this@TransferActivity, "请先启动服务", Toast.LENGTH_SHORT).show()
-                } else {
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(
-                        ClipData.newPlainText(
-                            "FTP 账号", "${FtpServer.loginUser} / ${FtpServer.loginPass}"
-                        )
-                    )
-                    Toast.makeText(this@TransferActivity, "账号密码已复制", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        pcPanel.addView(pcAuth, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = pad(6) })
 
