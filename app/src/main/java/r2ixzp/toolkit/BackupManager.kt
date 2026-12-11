@@ -84,7 +84,7 @@ object BackupManager {
                 if (label.isEmpty()) label = ai.loadLabel(pm)?.toString().orEmpty()
                 e.label = label
                 e.versionName = pi.versionName ?: ""
-                e.versionCode = pi.versionCodeCompat
+                e.versionCode = pi.longVersionCode
                 e.firstInstall = pi.firstInstallTime
                 e.lastUpdate = pi.lastUpdateTime
             } catch (t: Throwable) {
@@ -133,7 +133,7 @@ object BackupManager {
                 if (e.label.isEmpty()) e.label = pm.getApplicationLabel(pi.applicationInfo)?.toString().orEmpty()
                 if (e.versionName.isEmpty()) {
                     e.versionName = pi.versionName ?: ""
-                    e.versionCode = pi.versionCodeCompat
+                    e.versionCode = pi.longVersionCode
                 }
             } catch (t: Throwable) {
                 Logger.log("enrichFallback:${e.pkg}", t)

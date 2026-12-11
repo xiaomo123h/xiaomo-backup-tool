@@ -143,8 +143,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.AppName)
             .setMessage(msg)
             .setCancelable(false)
-            .setPositiveButton("重试") { _, _ -> startInit() }
-            .setNegativeButton("退出") { _, _ -> finish() }
+            .setPositiveButton(R.string.ok) { _, _ -> finish() }
             .show()
     }
 

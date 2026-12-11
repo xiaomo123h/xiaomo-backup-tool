@@ -11,7 +11,7 @@
 - 局域网互传：同一 WiFi 下两台手机直接互传备份，无需数据线
 - 应用列表搜索、排序、显示系统应用
 - 内置新手教程与常见问题提示
-- 最低支持 Android 7.0（API 24），兼容最新 Android 版本
+- 最低支持 Android 10（API 29），兼容最新 Android 版本
 
 ## 使用说明
 
@@ -34,7 +34,7 @@ gradle assembleRelease
 
 ## 技术栈
 
-- Kotlin + AndroidX，minSdk 24 / targetSdk 34
+- Kotlin + AndroidX，minSdk 29 / targetSdk 34
 - Root 执行：[libsu](https://github.com/topjohnwu/libsu)
 - 备份归档：busybox / tar / zstd
 

@@ -44,7 +44,7 @@ class AppInfoActivity : AppCompatActivity() {
         try {
             val pi = packageManager.getPackageInfo(pkg, 0)
             nameView.text =
-                "${packageManager.getApplicationLabel(pi.applicationInfo)} ${pi.versionName}(${pi.versionCodeCompat})"
+                "${packageManager.getApplicationLabel(pi.applicationInfo)} ${pi.versionName}(${pi.longVersionCode})"
             findViewById<ImageView>(R.id.icon).setImageDrawable(packageManager.getApplicationIcon(pkg))
         } catch (t: Throwable) {
             // 已卸载但有备份：名称加删除线，图标用缓存/备份提取保持原样

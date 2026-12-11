@@ -1,13 +1,6 @@
 package r2ixzp.toolkit
 
-import android.content.pm.PackageInfo
 import android.graphics.drawable.Drawable
-import android.os.Build
-
-/** versionCode 兼容取值：longVersionCode 需要 API 28，Android 7.0~9 用旧的 int 字段 */
-val PackageInfo.versionCodeCompat: Long
-    get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) longVersionCode
-    else versionCode.toLong()
 
 @Suppress("DEPRECATION")
 data class AppEntry(

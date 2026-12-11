@@ -92,7 +92,7 @@ class AppBackupRestoreActivity : AppCompatActivity() {
                             val pi = packageManager.getPackageInfo(pkg, 0)
                             e.label = packageManager.getApplicationLabel(pi.applicationInfo).toString()
                             e.versionName = pi.versionName ?: ""
-                            e.versionCode = pi.versionCodeCompat
+                            e.versionCode = pi.longVersionCode
                             e.lastUpdate = pi.lastUpdateTime
                         } catch (_: Throwable) {}
                     }
