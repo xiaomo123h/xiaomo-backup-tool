@@ -6,12 +6,25 @@ object Root {
     /** 是否已获取 root shell */
     val isRoot: Boolean get() = Shell.isAppGrantedRoot() == true
 
-    /** 确保拿到 root shell，失败返回 false */
-    fun ensure(): Boolean {
+    /**
+     * 检测 root（带超时）：部分机型/虚拟机里 su 会一直停在授权框或干脆不返回，
+     * 不设超时的话首页会永远卡在「正在检查 Root 权限」。
+     */
+    fun ensure(timeoutMs: Long = 10_000): Boolean {
+        val task = java.util.concurrent.FutureTask<Boolean> {
+            try {
+                Shell.getShell().isRoot
+            } catch (e: Throwable) {
+                Logger.log("Root.ensure", e)
+                false
+            }
+        }
+        Thread(task, "root-ensure").apply { isDaemon = true }.start()
         return try {
-            Shell.getShell().isRoot
+            task.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (e: Throwable) {
-            Logger.log("Root.ensure", e)
+            Logger.log("Root.ensure.timeout", "等待 root 授权超时（${timeoutMs}ms）")
+            task.cancel(true)
             false
         }
     }

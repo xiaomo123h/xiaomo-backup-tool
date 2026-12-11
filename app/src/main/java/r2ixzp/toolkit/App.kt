@@ -2,7 +2,9 @@ package r2ixzp.toolkit
 
 import android.app.Activity
 import android.app.Application
+import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import com.topjohnwu.superuser.Shell
 
@@ -33,6 +35,11 @@ class App : Application() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {
                 activity.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                // Android 7.x 上部分老机型和虚拟机的 GPU 合成会花屏（列表区出现噪点、同一界面重影），
+                // 这些版本整机改用软件绘制，画面正常，老设备性能也够用
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    activity.window?.decorView?.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                }
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
