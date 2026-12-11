@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "r2ixzp.toolkit"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 34
         versionCode = 1168
         versionName = "1.2.31"
