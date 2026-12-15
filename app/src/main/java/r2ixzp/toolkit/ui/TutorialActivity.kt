@@ -104,6 +104,10 @@ class TutorialActivity : AppCompatActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT, pad(48)
         ).apply { topMargin = pad(20) })
 
-        setContentView(ScrollView(this).apply { addView(container) })
+        setContentView(ScrollView(this).apply {
+            // 显式铺底，虚拟机/老系统上不依赖窗口背景，避免整页发黑
+            setBackgroundColor(0xFFF7EEFD.toInt())
+            addView(container)
+        })
     }
 }

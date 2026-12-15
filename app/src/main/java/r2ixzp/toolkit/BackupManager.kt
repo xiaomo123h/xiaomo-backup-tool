@@ -507,7 +507,13 @@ object BackupManager {
         if (cpId == null) {
             Root.su("rm -rf ${Root.esc(dir)}")
         } else {
-            Root.su("rm -f ${Root.esc(dir)}/$cpId-*.tar*")
+            // 删完这次备份后若目录空了（或只剩 AppBackup.Info），把空文件夹也一并删掉
+            val script = buildString {
+                append("D=${Root.esc(dir)}; rm -f \"\$D\"/$cpId-*.tar*; ")
+                append("left=\$(ls -1A \"\$D\" 2>/dev/null); ")
+                append("if [ -z \"\$left\" ] || [ \"\$left\" = \"AppBackup.Info\" ]; then rm -rf \"\$D\"; fi")
+            }
+            Root.su(script)
             removeBackupSsaid(pkg, cpId)
         }
     }

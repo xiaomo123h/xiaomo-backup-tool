@@ -59,6 +59,8 @@ class AboutActivity : AppCompatActivity() {
         root.addView(desc)
         root.addView(log)
         val scroll = ScrollView(this)
+        // 显式铺底：安卓9虚拟机里窗口背景可能不被绘制，页面会整片发黑
+        scroll.setBackgroundColor(0xFFF7EEFD.toInt())
         scroll.addView(root)
         setContentView(scroll)
 

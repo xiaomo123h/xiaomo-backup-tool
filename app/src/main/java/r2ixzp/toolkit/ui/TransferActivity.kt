@@ -75,6 +75,8 @@ class TransferActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val scroll = ScrollView(this)
+        // 显式铺底：安卓9虚拟机里窗口背景可能不被绘制，页面会整片发黑
+        scroll.setBackgroundColor(0xFFF7EEFD.toInt())
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad(16), pad(12), pad(16), pad(28))

@@ -143,7 +143,12 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.AppName)
             .setMessage(msg)
             .setCancelable(false)
-            .setPositiveButton(R.string.ok) { _, _ -> finish() }
+            // 授权 root 后不用退出应用，直接点刷新重新探测
+            .setPositiveButton("刷新") { _, _ ->
+                Root.reset()
+                startInit()
+            }
+            .setNegativeButton("退出") { _, _ -> finish() }
             .show()
     }
 
@@ -322,6 +327,14 @@ class MainActivity : AppCompatActivity() {
         if (Prefs.reverseOrder) list.reverse()
     }
 
+    /** 刷新：清掉 root / 命名空间的缓存判断重新探测，并强制重扫应用列表 */
+    private fun refresh() {
+        backupDirPath.text = Prefs.backupHome
+        Toast.makeText(this, "正在刷新…", Toast.LENGTH_SHORT).show()
+        Root.reset()
+        startInit()
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         // 标题栏搜索（与原版一致）
         val searchItem = menu.add(0, 0, 0, "搜索")
@@ -339,6 +352,9 @@ class MainActivity : AppCompatActivity() {
             }
         })
         searchItem.actionView = sv
+        val refreshItem = menu.add(0, 16, 0, "刷新")
+        refreshItem.setIcon(android.R.drawable.ic_popup_sync)
+        refreshItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         // 与原版一致的菜单顺序
         menu.add(0, 4, 0, "重新加载")
         menu.add(0, 10, 0, "新建应用备份")
@@ -380,7 +396,8 @@ class MainActivity : AppCompatActivity() {
                 item.isChecked = Prefs.reverseOrder
                 resortOnly()
             }
-            4 -> loadApps()
+            4 -> refresh()
+            16 -> refresh()
             6 -> startActivity(Intent(this, RunCmdActivity::class.java))
             7 -> startActivity(Intent(this, SettingsActivity::class.java))
             8 -> startActivity(Intent(this, LogsActivity::class.java))

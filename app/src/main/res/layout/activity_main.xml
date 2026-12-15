@@ -2,6 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="#f7eefd"
     android:orientation="vertical">
 
     <!-- 备份目录行（长按修改）+ 当前用户，与原版一致 -->

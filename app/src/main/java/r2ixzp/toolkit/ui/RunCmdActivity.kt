@@ -14,6 +14,8 @@ class RunCmdActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(20, 20, 20, 20)
+            // 显式铺底：安卓9虚拟机里窗口背景可能不被绘制，页面会整片发黑
+            setBackgroundColor(0xFFF7EEFD.toInt())
         }
         val input = EditText(this).apply {
             hint = "输入 shell 命令（root 执行）"

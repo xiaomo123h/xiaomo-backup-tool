@@ -10,10 +10,10 @@ android {
 
     defaultConfig {
         applicationId = "r2ixzp.toolkit"
-        minSdk = 29
+        minSdk = 28
         targetSdk = 34
-        versionCode = 1169
-        versionName = "1.2.32"
+        versionCode = 1171
+        versionName = "1.2.34"
     }
 
     // 本地有 debug.keystore 时用它签名；其他人克隆后没有该文件则退回系统默认 debug 签名
@@ -49,7 +49,6 @@ android {
 }
 
 dependencies {
-    implementation("com.github.topjohnwu.libsu:core:5.2.2")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")

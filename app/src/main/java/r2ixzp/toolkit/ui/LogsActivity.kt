@@ -12,7 +12,11 @@ import r2ixzp.toolkit.R
 class LogsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            // 显式铺底：安卓9虚拟机里窗口背景可能不被绘制，页面会整片发黑
+            setBackgroundColor(0xFFF7EEFD.toInt())
+        }
         val btn = Button(this).apply { text = "清理日志" }
         val scroll = ScrollView(this)
         val tv = TextView(this).apply {
