@@ -92,7 +92,15 @@ class AppInfoActivity : AppCompatActivity() {
                 ArrayAdapter(this, android.R.layout.simple_list_item_1, emptyList<String>())
         }
         Thread {
-            frozen = try {
+            // 机主用户直接看系统里的启用状态，不用再为这一项单独跑一次 root 的 pm 列表；
+            // 其他用户（双开等）PackageManager 拿不到，仍走 root
+            frozen = if (userId == 0) {
+                try {
+                    !packageManager.getApplicationInfo(pkg, 0).enabled
+                } catch (t: Throwable) {
+                    false
+                }
+            } else try {
                 BackupManager.listPackages(userId, true).third.contains(pkg)
             } catch (t: Throwable) {
                 Logger.log("frozen?", t); frozen

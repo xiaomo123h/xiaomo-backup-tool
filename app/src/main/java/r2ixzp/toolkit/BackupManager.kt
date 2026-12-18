@@ -2,7 +2,9 @@ package r2ixzp.toolkit
 
 import android.content.Context
 import android.content.pm.PackageManager
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -278,6 +280,7 @@ object BackupManager {
         onLine: (String) -> Unit
     ): Boolean {
         dataDirty = true
+        invalidateBackupsCache()
         val cpIds = HashMap<String, String>()
         val cmds = ArrayList<String>()
         cmds.add(ENV)
@@ -360,6 +363,7 @@ object BackupManager {
         onLine: (String) -> Unit
     ): Boolean {
         dataDirty = true
+        invalidateBackupsCache()
         // 空间预检：空间不够时直接拦下，避免恢复到一半失败还破坏了原数据
         if (!force) {
             val need = estimateRestoreBytes(targets, mode)
@@ -423,14 +427,171 @@ object BackupManager {
 
     private val fileRe = Regex("^(.+)-(apk|apk_obb|user|user_de|data|media)\\.tar(\\.\\w+)?$")
 
-    fun listBackups(): List<BackupEntry> {
+    // ---------------- 备份列表 / SSAID 持久化缓存 ----------------
+    // 备份目录扫描要走 root，在 ColorOS 等系统上一次扫描要好几秒；
+    // 结果缓存到应用私有目录，下次进页面直接读磁盘。本应用自己的备份/恢复/删除/改备注
+    // 以及首页「刷新」都会清掉缓存，保证数据不会陈旧。
+
+    private const val CACHE_FILE = "backups_cache.json"
+    private const val DONE_MARK = "##DONE"
+    private val cacheLock = Any()
+    private var cacheEntries: List<BackupEntry>? = null
+    private var cacheHome: String? = null
+    private var cacheSsaid: HashMap<Int, Set<String>>? = null
+    private var cacheLoaded = false
+
+    private fun cacheFile() = File(App.instance.filesDir, CACHE_FILE)
+
+    private fun ensureCacheLoaded() {
+        if (cacheLoaded) return
+        cacheLoaded = true
+        try {
+            val f = cacheFile()
+            if (!f.exists()) return
+            val root = JSONObject(f.readText())
+            cacheHome = root.optString("home")
+            val ss = root.optJSONObject("ssaid")
+            if (ss != null) {
+                val m = HashMap<Int, Set<String>>()
+                val it = ss.keys()
+                while (it.hasNext()) {
+                    val k = it.next()
+                    val uid = k.toIntOrNull() ?: continue
+                    val arr = ss.optJSONArray(k) ?: continue
+                    val set = HashSet<String>()
+                    for (i in 0 until arr.length()) set.add(arr.optString(i))
+                    m[uid] = set
+                }
+                cacheSsaid = m
+            }
+            if (root.has("entries")) {
+                val arr = root.optJSONArray("entries") ?: JSONArray()
+                val list = ArrayList<BackupEntry>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val e = BackupEntry(o.optString("pkg"))
+                    e.name = o.optString("name")
+                    e.note = o.optString("note")
+                    e.versionName = o.optString("versionName")
+                    e.versionCode = o.optInt("versionCode")
+                    e.backupTime = o.optLong("backupTime")
+                    val ids = o.optJSONArray("cpIds")
+                    if (ids != null) for (j in 0 until ids.length()) e.cpIds.add(ids.optString(j))
+                    val parts = o.optJSONObject("cpParts")
+                    if (parts != null) {
+                        val it2 = parts.keys()
+                        while (it2.hasNext()) {
+                            val k = it2.next()
+                            val pa = parts.optJSONArray(k) ?: continue
+                            val set = HashSet<String>()
+                            for (j in 0 until pa.length()) set.add(pa.optString(j))
+                            e.cpParts[k] = set
+                        }
+                    }
+                    val notes = o.optJSONObject("cpNotes")
+                    if (notes != null) {
+                        val it2 = notes.keys()
+                        while (it2.hasNext()) {
+                            val k = it2.next()
+                            e.cpNotes[k] = notes.optString(k)
+                        }
+                    }
+                    val ss2 = o.optJSONObject("cpSsaid")
+                    if (ss2 != null) {
+                        val it2 = ss2.keys()
+                        while (it2.hasNext()) {
+                            val k = it2.next()
+                            e.cpSsaid[k] = ss2.optString(k)
+                        }
+                    }
+                    list.add(e)
+                }
+                cacheEntries = list
+            }
+        } catch (t: Throwable) {
+            Logger.log("loadBackupsCache", t)
+        }
+    }
+
+    private fun saveCacheLocked() {
+        try {
+            val root = JSONObject()
+            root.put("home", cacheHome ?: backupHome())
+            val ss = JSONObject()
+            cacheSsaid?.forEach { (uid, set) -> ss.put(uid.toString(), JSONArray(set.toList())) }
+            root.put("ssaid", ss)
+            if (cacheEntries != null) {
+                val arr = JSONArray()
+                for (b in cacheEntries.orEmpty()) {
+                    val o = JSONObject()
+                    o.put("pkg", b.pkg)
+                    o.put("name", b.name)
+                    o.put("note", b.note)
+                    o.put("versionName", b.versionName)
+                    o.put("versionCode", b.versionCode)
+                    o.put("backupTime", b.backupTime)
+                    o.put("cpIds", JSONArray(b.cpIds))
+                    val parts = JSONObject()
+                    for ((k, v) in b.cpParts) parts.put(k, JSONArray(v.toList()))
+                    o.put("cpParts", parts)
+                    val notes = JSONObject()
+                    for ((k, v) in b.cpNotes) notes.put(k, v)
+                    o.put("cpNotes", notes)
+                    val ss2 = JSONObject()
+                    for ((k, v) in b.cpSsaid) ss2.put(k, v)
+                    o.put("cpSsaid", ss2)
+                    arr.put(o)
+                }
+                root.put("entries", arr)
+            } else {
+                // 列表本身还没扫描过时只更新 SSAID，不写 entries，避免被误当成“没有备份”
+                root.remove("entries")
+            }
+            val f = cacheFile()
+            val tmp = File(f.parentFile, "$CACHE_FILE.tmp")
+            tmp.writeText(root.toString())
+            if (!tmp.renameTo(f)) {
+                f.writeText(root.toString())
+                tmp.delete()
+            }
+        } catch (t: Throwable) {
+            Logger.log("saveBackupsCache", t)
+        }
+    }
+
+    /** 清掉备份列表与 SSAID 缓存（备份/恢复/删除/改备注、首页刷新、切换备份目录后调用） */
+    fun invalidateBackupsCache() {
+        synchronized(cacheLock) {
+            cacheEntries = null
+            cacheHome = null
+            cacheSsaid = null
+            cacheLoaded = true
+            try { if (cacheFile().exists()) cacheFile().delete() } catch (_: Throwable) {}
+        }
+    }
+
+    /** 只读缓存（不执行 root），没有缓存返回 null */
+    fun cachedBackups(): List<BackupEntry>? = synchronized(cacheLock) {
+        ensureCacheLoaded()
         val home = backupHome()
-        val script = "$ENV; H=${Root.esc(home)}; " +
-            "[ -d \"\$H/AppBackup\" ] || exit 0; cd \"\$H/AppBackup\" || exit 0; " +
-            "for d in */; do d=\${d%/}; echo \"===\$d\"; " +
+        if (cacheHome == home && cacheEntries != null) cacheEntries!!.toList() else null
+    }
+
+    fun listBackups(force: Boolean = false): List<BackupEntry> {
+        val home = backupHome()
+        if (!force) {
+            synchronized(cacheLock) {
+                ensureCacheLoaded()
+                if (cacheHome == home && cacheEntries != null) return cacheEntries!!.toList()
+            }
+        }
+        val script = "$ENV; H=${Root.esc(home)}/AppBackup; " +
+            "if [ -d \"\$H\" ]; then cd \"\$H\" && for d in */; do d=\${d%/}; " +
+            "[ -d \"\$d\" ] || continue; echo \"===\$d\"; " +
             "[ -f \"\$d/AppBackup.Info\" ] && cat \"\$d/AppBackup.Info\"; echo; echo '---'; " +
-            "ls -1 \"\$d\"; done"
+            "ls -1 \"\$d\"; done; fi; echo '$DONE_MARK'"
         val lines = Root.su(script)
+        val done = lines.any { it.trim() == DONE_MARK }
         val out = ArrayList<BackupEntry>()
         var cur: BackupEntry? = null
         var inFiles = false
@@ -473,6 +634,7 @@ object BackupManager {
         }
         for (line in lines) {
             when {
+                line.trim() == DONE_MARK -> { /* 结束标记，不参与解析 */ }
                 line.startsWith("===") -> {
                     flush()
                     cur = BackupEntry(line.removePrefix("==="))
@@ -498,11 +660,26 @@ object BackupManager {
             }
         }
         flush()
+        if (done) {
+            synchronized(cacheLock) {
+                ensureCacheLoaded()
+                cacheHome = home
+                cacheEntries = out
+                saveCacheLocked()
+            }
+            return out.toList()
+        }
+        // root 执行失败（没有结束标记）：不要缓存空列表，有旧缓存就先返回旧缓存
+        synchronized(cacheLock) {
+            ensureCacheLoaded()
+            if (cacheHome == home && cacheEntries != null) return cacheEntries!!.toList()
+        }
         return out
     }
 
     fun deleteBackup(pkg: String, cpId: String?) {
         dataDirty = true
+        invalidateBackupsCache()
         val dir = "${backupHome()}/AppBackup/$pkg"
         if (cpId == null) {
             Root.su("rm -rf ${Root.esc(dir)}")
@@ -533,6 +710,7 @@ object BackupManager {
     /** 只删除某次备份的指定分区；删完若目录只剩 AppBackup.Info 则整目录删除 */
     fun deleteBackupParts(pkg: String, cpId: String, parts: Set<String>) {
         dataDirty = true
+        invalidateBackupsCache()
         val dir = "${backupHome()}/AppBackup/$pkg"
         val pats = ArrayList<String>()
         if ("apk" in parts) { pats.add("$cpId-apk.tar*"); pats.add("$cpId-apk_obb.tar*") }
@@ -552,10 +730,26 @@ object BackupManager {
         if ("user" in parts) removeBackupSsaid(pkg, cpId)
     }
 
-    /** 当前用户下所有存在 SSAID 记录的应用包名（读 settings_ssaid.xml） */
-    fun ssaidPackages(userId: Int): Set<String> {
+    /** 当前用户下所有存在 SSAID 记录的应用包名（读 settings_ssaid.xml），带持久化缓存 */
+    fun ssaidPackages(userId: Int, force: Boolean = false): Set<String> {
+        if (!force) {
+            synchronized(cacheLock) {
+                ensureCacheLoaded()
+                cacheSsaid?.get(userId)?.let { return it }
+            }
+        }
         val out = Root.su("$ENV; ssaid_list_user $userId")
-        return out.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            .map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        // 空结果多半是 root 命令失败，不写缓存
+        if (out.isNotEmpty()) {
+            synchronized(cacheLock) {
+                ensureCacheLoaded()
+                val m = cacheSsaid ?: HashMap<Int, Set<String>>().also { cacheSsaid = it }
+                m[userId] = out
+                saveCacheLocked()
+            }
+        }
+        return out
     }
 
     /** 应用当前在磁盘上的各分区大小（字节），key: apk/user/data/media */
@@ -626,6 +820,7 @@ object BackupManager {
             """{"name":"${jsonEscape(pkg)}","note":"${jsonEscape(note)}"}"""
         }
         Root.su("printf '%s' ${Root.esc(json)} > ${Root.esc(p)}")
+        invalidateBackupsCache()
     }
 
     /** 设置某次备份(cpId)的自定义名称；note 为空时清除 */
@@ -645,6 +840,7 @@ object BackupManager {
             """{"name":"${jsonEscape(pkg)}","cpNotes":$cnObj}"""
         }
         Root.su("printf '%s' ${Root.esc(json)} > ${Root.esc(p)}")
+        invalidateBackupsCache()
     }
 
     // ---------------- 文件备份 ----------------

@@ -15,6 +15,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.DividerItemDecoration
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import r2ixzp.toolkit.BackupManager
 import r2ixzp.toolkit.Logger
 import r2ixzp.toolkit.Prefs
 import r2ixzp.toolkit.R
@@ -146,6 +147,9 @@ class FolderPickerActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             Prefs.backupHome = p
+            // 目录换了，备份列表缓存作废，同时让首页重新扫描
+            BackupManager.invalidateBackupsCache()
+            BackupManager.dataDirty = true
             finish()
         }
 

@@ -332,6 +332,7 @@ class MainActivity : AppCompatActivity() {
         backupDirPath.text = Prefs.backupHome
         Toast.makeText(this, "正在刷新…", Toast.LENGTH_SHORT).show()
         Root.reset()
+        BackupManager.invalidateBackupsCache()
         startInit()
     }
 
