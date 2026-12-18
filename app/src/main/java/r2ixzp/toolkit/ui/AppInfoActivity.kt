@@ -26,6 +26,8 @@ class AppInfoActivity : AppCompatActivity() {
     private var userId = 0
     private var frozen = false
     private lateinit var infoView: TextView
+    private lateinit var loadingBox: View
+    private val loadSeq = java.util.concurrent.atomic.AtomicInteger(0)
     private var backupEntry: BackupEntry? = null
     private val outFmt = SimpleDateFormat("yy-MM-dd HH:mm:ss", Locale.US)
     private val cpIdFmt = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
@@ -38,6 +40,7 @@ class AppInfoActivity : AppCompatActivity() {
         pkg = intent.getStringExtra("pkg") ?: run { finish(); return }
         userId = intent.getIntExtra("userId", 0)
         infoView = findViewById(R.id.info)
+        loadingBox = findViewById(R.id.loadingBox)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
         val nameView = findViewById<TextView>(R.id.name)
@@ -64,9 +67,7 @@ class AppInfoActivity : AppCompatActivity() {
                 }
             }.start()
         }
-        refreshInfo()
         findViewById<Button>(R.id.btnBackup).setOnClickListener { showBackupDialog() }
-        loadBackups()
     }
 
     override fun onResume() {
@@ -80,6 +81,16 @@ class AppInfoActivity : AppCompatActivity() {
     }
 
     private fun loadBackups() {
+        val seq = loadSeq.incrementAndGet()
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            // 加载态：先清空列表与统计，列表区域正中显示转圈，避免误显示成「0 个备份」
+            loadingBox.visibility = View.VISIBLE
+            infoView.text = "加载中…"
+            findViewById<TextView>(R.id.tagSsaid).visibility = View.GONE
+            findViewById<ListView>(R.id.list).adapter =
+                ArrayAdapter(this, android.R.layout.simple_list_item_1, emptyList<String>())
+        }
         Thread {
             frozen = try {
                 BackupManager.listPackages(userId, true).third.contains(pkg)
@@ -98,7 +109,9 @@ class AppInfoActivity : AppCompatActivity() {
                 Logger.log("ssaidPackages", t); false
             }
             runOnUiThread {
+                if (seq != loadSeq.get() || isFinishing || isDestroyed) return@runOnUiThread
                 backupEntry = entry
+                loadingBox.visibility = View.GONE
                 findViewById<TextView>(R.id.tagSsaid).visibility =
                     if (hasSsaid) View.VISIBLE else View.GONE
                 refreshInfo()

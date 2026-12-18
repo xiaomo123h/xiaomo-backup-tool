@@ -71,11 +71,39 @@
             style="@style/SecondaryText" />
     </RelativeLayout>
 
-    <ListView
-        android:id="@+id/list"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_below="@id/header"
-        android:divider="?android:attr/dividerHorizontal"
-        android:dividerHeight="0.5dp" />
+        android:layout_below="@id/header">
+
+        <ListView
+            android:id="@+id/list"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:divider="?android:attr/dividerHorizontal"
+            android:dividerHeight="0.5dp" />
+
+        <!-- 加载中：列表区域正中转圈，下面一行文字 -->
+        <LinearLayout
+            android:id="@+id/loadingBox"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <ProgressBar
+                android:layout_width="48dp"
+                android:layout_height="48dp" />
+
+            <TextView
+                style="@style/SecondaryText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="加载中…"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </FrameLayout>
 </RelativeLayout>
