@@ -12,8 +12,8 @@ android {
         applicationId = "r2ixzp.toolkit"
         minSdk = 28
         targetSdk = 34
-        versionCode = 1171
-        versionName = "1.2.34"
+        versionCode = 1172
+        versionName = "1.2.35"
     }
 
     // 本地有 debug.keystore 时用它签名；其他人克隆后没有该文件则退回系统默认 debug 签名

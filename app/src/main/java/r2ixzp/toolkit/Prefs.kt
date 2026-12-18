@@ -27,8 +27,19 @@ object Prefs {
         get() = sp.getString("backup_ext", ".tar.zst") ?: ".tar.zst"
         set(v) = sp.edit().putString("backup_ext", v).apply()
 
+    /** 读取整数配置：旧版本或异常写入可能把值存成字符串，这里做类型容错，避免 getInt 强转崩溃 */
+    private fun getIntSafe(key: String, def: Int): Int {
+        val v = sp.all[key] ?: return def
+        return when (v) {
+            is Int -> v
+            is Number -> v.toInt()
+            is String -> v.trim().toIntOrNull() ?: def
+            else -> def
+        }
+    }
+
     var compressLevel: Int
-        get() = sp.getInt("compress_level", 3)
+        get() = getIntSafe("compress_level", 3)
         set(v) = sp.edit().putInt("compress_level", v.coerceIn(1, 19)).apply()
 
     var backupSelf: Boolean
@@ -48,7 +59,7 @@ object Prefs {
         set(v) = sp.edit().putBoolean("reverse_order", v).apply()
 
     var sortBy: Int
-        get() = sp.getInt("sort", 0)
+        get() = getIntSafe("sort", 0)
         set(v) = sp.edit().putInt("sort", v).apply()
 
     var compatibilityMode: Boolean
